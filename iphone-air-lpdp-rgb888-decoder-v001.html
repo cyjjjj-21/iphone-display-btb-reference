@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="description" content="将 4 或 60 字节 Air LPDP 有效像素数据重建为单行 RGB888 和 24 位 BMP。">
+<link rel="icon" href="data:,">
+<title>iPhone Air LPDP · 单行 RGB888 解码器</title>
+<style>
+:root {
+  --paper: #f7f5ef; --sheet: #fffdf8; --ink: #142c39; --muted: #4b5e64;
+  --border: #cfd5cf; --dark: #153647; --faint: #eaf0ef;
+  --red: #9c263e; --green: #176045; --blue: #1c4d90;
+  --sans: "Instrument Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono: "IBM Plex Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 var(--sans); }
+main { margin: auto; max-width: 1210px; padding: clamp(22px, 5vw, 57px) clamp(15px, 4vw, 46px) 44px; }
+h1,h2,h3,p,figure { margin: 0; }
+h1 { letter-spacing: -.047em; font-size: clamp(36px, 5.7vw, 63px); line-height: 1.1; }
+h2 { letter-spacing: -.025em; font-size: clamp(23px, 3vw, 30px); line-height: 1.2; }
+code, .technical { font-family: var(--mono); }
+code { overflow-wrap: anywhere; }
+a { color: var(--blue); text-underline-offset: 3px; }
+.keep { white-space: nowrap; }
+.eyebrow { color: var(--muted); font: 650 14px/1.3 var(--mono); margin-bottom: 12px; }
+.lede { margin-top: 13px; color: var(--muted); max-width: 65ch; text-wrap: pretty; }
+header { padding-bottom: 25px; border-bottom: 2px solid var(--dark); }
+.workspace { margin-top: 21px; display: grid; grid-template-columns: minmax(280px, .84fr) minmax(0, 1.16fr); gap: clamp(15px, 3vw, 32px); }
+.source, .decoded { min-width: 0; }
+.source { padding: 5px 0 0; }
+.decoded { padding: clamp(15px, 2vw, 24px); background: var(--sheet); border: 1px solid var(--border); border-top: 3px solid var(--dark); }
+.source h2, .decoded h2 { margin-bottom: 12px; }
+.field-label { display: block; font-weight: 640; margin: 0 0 4px; }
+.help { color: var(--muted); font-size: 14px; margin: 6px 0 0; text-wrap: pretty; }
+textarea { display: block; width: 100%; min-width: 0; color: var(--ink); border: 1px solid #a8b5b4; border-radius: 4px; background: var(--sheet); padding: 9px 10px; font: 550 15px/1.55 var(--mono); resize: vertical; }
+#payload { min-height: 116px; }
+#rgb-output { min-height: 47px; margin-top: 5px; resize: none; background: var(--paper); overflow-x: auto; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.presets { margin-top: 10px; }
+button { font: 650 14px/1.25 var(--sans); min-height: 38px; color: var(--ink); background: var(--sheet); border: 1px solid var(--border); border-radius: 4px; padding: 7px 10px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--dark); }
+button.primary { background: var(--dark); color: #faf8ed; border-color: var(--dark); }
+button:disabled { color: var(--muted); background: var(--paper); opacity: .68; cursor: default; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+fieldset { border: 0; padding: 0; margin: 15px 0 0; min-width: 0; }
+legend { padding: 0; font-weight: 650; margin-bottom: 4px; }
+.slot-choices { display: flex; flex-wrap: wrap; gap: 7px; }
+.slot-choices label { font: 650 14px/1.2 var(--mono); cursor: pointer; border: 1px solid var(--border); background: var(--sheet); border-radius: 3px; padding: 8px 9px; display: inline-flex; align-items: center; gap: 6px; }
+.slot-choices label:has(:checked) { border-color: var(--blue); background: #e5edfa; }
+.slot-choices input { margin: 0; accent-color: var(--blue); }
+#decode-status { margin: 13px 0 0; color: var(--muted); font-size: 14px; min-height: 22px; }
+#decode-status[data-error=true] { color: var(--red); font-weight: 650; }
+.output-heading { display: flex; gap: 4px 12px; flex-wrap: wrap; justify-content: space-between; align-items: baseline; }
+#dimension { color: var(--muted); font: 600 14px/1.45 var(--mono); }
+.pixel-scroll { overflow-x: auto; padding: 3px; border: 1px solid var(--border); border-radius: 4px; background: var(--paper); }
+.pixel-strip { display: grid; grid-template-columns: repeat(var(--pixel-count, 1), minmax(0, 1fr)); min-width: calc(var(--pixel-count, 1) * 23px); min-height: 48px; }
+.pixel-strip button { min-width: 0; min-height: 49px; padding: 0; border: 0; border-radius: 0; background: var(--pixel); position: relative; }
+.pixel-strip button[aria-pressed=true]::after { content: ""; position: absolute; inset: 2px; border: 2px solid #fffdf8; box-shadow: 0 0 0 1px #142c39; pointer-events: none; }
+.pixel-strip button:focus-visible { outline-offset: -2px; z-index: 1; }
+.stage-actions { margin: 14px 0 12px; }
+#copy-status { font-size: 13px; color: var(--muted); }
+.pixel-list { margin-top: 23px; border-top: 1px solid var(--border); padding-top: 14px; }
+.pixel-list h2 { font-size: 22px; }
+.table-frame { max-height: 342px; overflow: auto; border: 1px solid var(--border); border-radius: 3px; }
+table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+th, td { vertical-align: middle; text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--border); font: 550 14px/1.35 var(--mono); }
+th:first-child, td:first-child { text-align: left; width: 18%; }
+th:last-child, td:last-child { width: 28%; }
+thead th { color: var(--ink); background: var(--faint); position: sticky; top: 0; font-weight: 700; }
+tr[data-selected=true] { background: #e8edf2; }
+thead .r { color: var(--red); }
+thead .g { color: var(--green); }
+thead .b { color: var(--blue); }
+.audit { margin-top: 27px; border-top: 2px solid var(--dark); padding: 17px 0 0; }
+.audit p { margin-top: 9px; max-width: 92ch; }
+.audit details { margin-top: 9px; }
+.audit summary { cursor: pointer; font-weight: 650; color: var(--dark); }
+.audit a { color: var(--blue); text-underline-offset: 3px; }
+@media (max-width: 795px) {
+  .workspace { grid-template-columns: 1fr; }
+  .source { padding: 0; }
+}
+@media (max-width: 480px) {
+  th, td { padding-inline: 5px; font-size: 13px; }
+  #payload { min-height: 85px; }
+}
+</style>
+</head>
+<body>
+<main data-version="v001" aria-labelledby="page-title">
+  <header>
+    <p class="eyebrow">iPhone Air / LPDP</p>
+    <h1 id="page-title">还原一行 RGB888</h1>
+    <p class="lede">输入 4 或 60 字节，输出一行 24 位 RGB888。逐像素可查看 R、G、B 的 0–255 灰阶码值。</p>
+  </header>
+  <div class="workspace">
+    <section class="source" aria-labelledby="input-title">
+      <h2 id="input-title">输入有效像素字节</h2>
+      <label class="field-label" for="payload">十六进制数据</label>
+      <textarea id="payload" rows="4" spellcheck="false" autocapitalize="off" aria-describedby="input-hint decode-status">E7 2A 23 3B</textarea>
+      <p id="input-hint" class="help">粘贴已解扰且从组边界对齐的字节。每组两个像素共用 R、B，各自保留 G。</p>
+      <div class="actions presets" aria-label="实测输入示例">
+        <button type="button" data-sample="blue">偏蓝</button><button type="button" data-sample="red">偏红</button><button type="button" data-sample="green">偏绿</button><button type="button" data-sample="white">白色</button><button type="button" data-sample="blue60">60 字节示例</button>
+      </div>
+      <fieldset>
+        <legend>这条输入行的槽位顺序</legend>
+        <div class="slot-choices" id="slots">
+          <label><input type="radio" name="slots" value="blue" checked> B G0 R G1</label>
+          <label><input type="radio" name="slots" value="red"> R G0 B G1</label>
+        </div>
+      </fieldset>
+      <p class="help">四组测试色样支持默认顺序。若已测出相邻行换槽，处理那一行时切换。</p>
+      <p id="decode-status" role="status" aria-live="polite"></p>
+    </section>
+    <section class="decoded" aria-labelledby="output-title">
+      <div class="output-heading"><h2 id="output-title">一行 RGB888</h2><span id="dimension" aria-live="polite"></span></div>
+      <figure aria-label="重建的单行颜色预览">
+        <div class="pixel-scroll"><div id="pixel-strip" class="pixel-strip" role="group" aria-label="点选像素查看通道值"></div></div>
+        <figcaption class="help" id="selected-pixel">点击像素查看对应的红、绿、蓝灰阶。</figcaption>
+      </figure>
+      <div class="actions stage-actions">
+        <button type="button" id="download-bmp" class="primary">下载 24 位 BMP</button>
+        <button type="button" id="download-rgb">下载原始 .rgb</button>
+        <button type="button" id="copy-rgb">复制 RGB888</button>
+        <span id="copy-status" role="status"></span>
+      </div>
+      <label class="field-label" for="rgb-output">RGB888 一行十六进制</label>
+      <textarea id="rgb-output" rows="1" wrap="off" readonly spellcheck="false" aria-describedby="bmp-note"></textarea>
+      <p class="help" id="bmp-note">上面和 <code>.rgb</code> 都是 R、G、B 顺序。BMP 按标准写成 B、G、R，并在行尾补齐到 4 字节边界。</p>
+      <section class="pixel-list" aria-labelledby="pixel-title">
+        <h2 id="pixel-title">逐像素灰阶值</h2>
+        <div class="table-frame" tabindex="0" aria-label="像素通道表，可滚动查看">
+          <table aria-labelledby="pixel-title">
+            <thead><tr><th scope="col">像素</th><th scope="col" class="r">R</th><th scope="col" class="g">G</th><th scope="col" class="b">B</th><th scope="col">RGB HEX</th></tr></thead>
+            <tbody id="pixel-values"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </div>
+  <section class="audit" aria-labelledby="audit-title">
+    <h2 id="audit-title">和 Air 固件对照</h2>
+    <p><strong>四组测试色样符合已知格式。</strong> Air 的 DCP 配置是 <code>encoding=13</code>、<code>depth=8</code>、<code>dsc=false</code>，固件计算 <code class="keep">2 × bpc = 16 bpp</code>。全行 <code>3 × 14 × 60 = 2520</code> 字节，吻合 <code>1260 × 2</code>。四组实测色样按 <code>B G0 R G1</code> 解出的主色也和测试画面一致。</p>
+    <p>还需用相邻有效行确认红蓝是否换槽，以及用可识别的图样核对三 lane 的空间顺序。如果输入是单条 lane 的一段，输出只把这段的样本按输入顺序排成一行，完整屏幕行要先合并三条 lane 的全部 14 段。</p>
+    <details><summary>固件字段与 BMP 依据</summary>
+      <p><code>iPhone18,4 · 24B156</code> 的 <code>DispTarget23</code> 有效区为 1260 × 2736。编码 13 的字符串是 <code>GRGB Tunneled as YCbCr422 (Even line blue)</code>。码率吻合和色样吻合能支持格式判断；逐行槽位和空间顺序仍取决于实抓数据。</p>
+      <p><a href="https://learn.microsoft.com/en-us/windows/win32/wmdm/-bitmapinfoheader">Microsoft 24 位 BMP 的像素顺序</a></p>
+    </details>
+  </section>
+</main>
+<script>
+const samples = {
+  blue: 'E7 2A 23 3B', red: '22 37 D8 37', green: '7C EE 4B ED', white: 'F5 F6 F5 F6'
+};
+samples.blue60 = Array(15).fill(samples.blue).join(' ');
+const payload = document.querySelector('#payload');
+const rgbOutput = document.querySelector('#rgb-output');
+const decodeStatus = document.querySelector('#decode-status');
+const copyStatus = document.querySelector('#copy-status');
+const dimension = document.querySelector('#dimension');
+const strip = document.querySelector('#pixel-strip');
+const details = document.querySelector('#selected-pixel');
+const table = document.querySelector('#pixel-values');
+const downloadBmp = document.querySelector('#download-bmp');
+const downloadRgb = document.querySelector('#download-rgb');
+const copyRgb = document.querySelector('#copy-rgb');
+let rgbRow = new Uint8Array();
+
+function hexByte(value) {
+  return value.toString(16).padStart(2, '0').toUpperCase();
+}
+
+function parsePayload(text) {
+  const value = text.trim();
+  if (!value) throw new Error('请粘贴 4 或 60 字节。');
+  const tokens = /^(?:[0-9a-f]{2})+$/i.test(value) ? value.match(/.{2}/g) : value.split(/[\s,，]+/);
+  if (tokens.some(token => !/^(?:0x)?[0-9a-f]{2}$/i.test(token))) {
+    throw new Error('请只输入十六进制字节，去掉时间戳与 lane 标签。');
+  }
+  if (tokens.length !== 4 && tokens.length !== 60) {
+    throw new Error(`读到 ${tokens.length} 字节，需要 4 或 60 字节。`);
+  }
+  return Uint8Array.from(tokens, token => Number.parseInt(token, 16));
+}
+
+function decodeRow(input, blueFirst) {
+  const output = new Uint8Array(input.length * 3 / 2);
+  for (let source = 0, target = 0; source < input.length; source += 4, target += 6) {
+    const red = input[source + (blueFirst ? 2 : 0)];
+    const blue = input[source + (blueFirst ? 0 : 2)];
+    const green0 = input[source + 1];
+    const green1 = input[source + 3];
+    output.set([red, green0, blue, red, green1, blue], target);
+  }
+  return output;
+}
+
+function bmpForRow(row) {
+  const width = row.length / 3;
+  const stride = Math.ceil(row.length / 4) * 4;
+  const pixelOffset = 54;
+  const buffer = new Uint8Array(pixelOffset + stride);
+  const header = new DataView(buffer.buffer);
+  header.setUint16(0, 0x4D42, true);
+  header.setUint32(2, buffer.length, true);
+  header.setUint32(10, pixelOffset, true);
+  header.setUint32(14, 40, true);
+  header.setInt32(18, width, true);
+  header.setInt32(22, 1, true);
+  header.setUint16(26, 1, true);
+  header.setUint16(28, 24, true);
+  header.setUint32(34, stride, true);
+  for (let offset = 0; offset < row.length; offset += 3) {
+    buffer[pixelOffset + offset] = row[offset + 2];
+    buffer[pixelOffset + offset + 1] = row[offset + 1];
+    buffer[pixelOffset + offset + 2] = row[offset];
+  }
+  return buffer;
+}
+
+function download(bytes, filename, type) {
+  const url = URL.createObjectURL(new Blob([bytes], {type}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function selectPixel(index) {
+  const [red, green, blue] = rgbRow.subarray(3 * index, 3 * index + 3);
+  const scrollHint = rgbRow.length > 6 ? '。可横向滑动色条' : '';
+  details.textContent = `像素 ${index} · R ${red} · G ${green} · B ${blue}${scrollHint}`;
+  Array.from(strip.children).forEach((button, pixel) => button.setAttribute('aria-pressed', String(pixel === index)));
+  Array.from(table.children).forEach((row, pixel) => { row.dataset.selected = String(pixel === index); });
+}
+
+function renderOutput() {
+  const width = rgbRow.length / 3;
+  const hasOutput = width > 0;
+  [downloadBmp, downloadRgb, copyRgb].forEach(button => { button.disabled = !hasOutput; });
+  dimension.textContent = hasOutput ? `${width} × 1 px · 24 bpp` : '无输出';
+  rgbOutput.value = Array.from(rgbRow, hexByte).join(' ');
+  strip.style.setProperty('--pixel-count', Math.max(width, 1));
+  const tiles = [];
+  const rows = [];
+  for (let index = 0; index < width; index += 1) {
+    const triplet = rgbRow.subarray(index * 3, index * 3 + 3);
+    const [red, green, blue] = triplet;
+    const hex = `#${Array.from(triplet, hexByte).join('')}`;
+    tiles.push(`<button type="button" style="--pixel:${hex}" data-pixel="${index}" aria-label="像素 ${index}，${hex}"></button>`);
+    rows.push(`<tr><th scope="row">${index}</th><td>${red}</td><td>${green}</td><td>${blue}</td><td>${hex}</td></tr>`);
+  }
+  strip.innerHTML = tiles.join('');
+  table.innerHTML = rows.join('');
+  if (hasOutput) selectPixel(0);
+  else details.textContent = '有效输入后显示像素颜色。';
+}
+
+function update() {
+  copyStatus.textContent = '';
+  try {
+    const bytes = parsePayload(payload.value);
+    const blueFirst = document.querySelector('[name=slots]:checked').value === 'blue';
+    rgbRow = decodeRow(bytes, blueFirst);
+    decodeStatus.dataset.error = 'false';
+    decodeStatus.textContent = `${bytes.length} 字节已解码，得到 ${rgbRow.length / 3} 个像素、${rgbRow.length} 字节 RGB888。`;
+  } catch (error) {
+    rgbRow = new Uint8Array();
+    decodeStatus.dataset.error = 'true';
+    decodeStatus.textContent = error.message;
+  }
+  renderOutput();
+}
+
+payload.addEventListener('input', update);
+document.querySelector('#slots').addEventListener('change', update);
+document.querySelector('.presets').addEventListener('click', event => {
+  const sample = event.target.closest('[data-sample]');
+  if (!sample) return;
+  payload.value = samples[sample.dataset.sample];
+  document.querySelector('[name=slots][value=blue]').checked = true;
+  update();
+});
+strip.addEventListener('click', event => {
+  const pixel = event.target.closest('[data-pixel]');
+  if (pixel) selectPixel(Number(pixel.dataset.pixel));
+});
+downloadBmp.addEventListener('click', () => download(bmpForRow(rgbRow), `air-row-${rgbRow.length / 3}px.bmp`, 'image/bmp'));
+downloadRgb.addEventListener('click', () => download(rgbRow, `air-row-${rgbRow.length / 3}px.rgb`, 'application/octet-stream'));
+copyRgb.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(rgbOutput.value);
+    copyStatus.textContent = '已复制一行 RGB888。';
+  } catch {
+    rgbOutput.focus();
+    rgbOutput.select();
+    copyStatus.textContent = '已选中，按系统复制快捷键即可复制。';
+  }
+});
+
+update();
+</script>
+</body>
+</html>
